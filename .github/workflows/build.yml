@@ -1,0 +1,65 @@
+name: Build APK (a partir do zip)
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Procura o zip na raiz do repositório (ex: nfc-clone.zip) e extrai o
+      # conteúdo para a pasta "projeto". Se a pasta já contiver os arquivos
+      # soltos (sem zip), esse passo é pulado automaticamente.
+      - name: Localizar e extrair o zip do projeto
+        run: |
+          set -e
+          ZIP_FILE=$(find . -maxdepth 2 -iname "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Nenhum .zip encontrado; presumindo que o projeto já está descompactado no repositório."
+            echo "PROJETO_DIR=." >> "$GITHUB_ENV"
+          else
+            echo "Encontrado: $ZIP_FILE"
+            mkdir -p projeto
+            unzip -q "$ZIP_FILE" -d projeto
+            # Se o zip tiver uma única pasta-raiz (ex: nfc-clone/...), entra nela
+            ENTRADAS=$(ls projeto | wc -l)
+            if [ "$ENTRADAS" -eq 1 ] && [ -d "projeto/$(ls projeto)" ]; then
+              echo "PROJETO_DIR=projeto/$(ls projeto)" >> "$GITHUB_ENV"
+            else
+              echo "PROJETO_DIR=projeto" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Mostrar pasta do projeto detectada
+        run: |
+          echo "Compilando a partir de: $PROJETO_DIR"
+          ls -la "$PROJETO_DIR"
+
+      - name: Configurar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Dar permissão ao gradlew
+        run: chmod +x "$PROJETO_DIR/gradlew"
+
+      - name: Compilar APK de debug
+        working-directory: ${{ env.PROJETO_DIR }}
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Subir APK como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfc-clone-debug-apk
+          path: ${{ env.PROJETO_DIR }}/app/build/outputs/apk/debug/app-debug.apk
